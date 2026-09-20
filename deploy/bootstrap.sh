@@ -6,7 +6,7 @@
 #       cd ~/tesla-voice && sudo deploy/bootstrap.sh --no-tls
 #
 #   Stage 2 -- put it on the public internet, once DNS points here:
-#       cd ~/tesla-voice && sudo deploy/bootstrap.sh tesla.vikramprashar.ca you@example.com
+#       cd ~/tesla-voice && sudo deploy/bootstrap.sh <your-domain> <your-email>
 #
 # Safe to run repeatedly: every step is idempotent, so this doubles as the
 # update path after a later deploy/push.sh.
@@ -147,7 +147,7 @@ docker run -d --name tesla-proxy \
 if $WITH_TLS; then
     say "Obtaining the TLS certificate"
     mkdir -p /var/www/certbot
-    sed "s/tesla\.vikramprashar\.ca/$DOMAIN/g" "$APP_DIR/nginx/tesla-voice-acme.conf" \
+    sed "s/__DOMAIN__/$DOMAIN/g" "$APP_DIR/nginx/tesla-voice-acme.conf" \
         > /etc/nginx/sites-available/tesla-voice.conf
     ln -sf /etc/nginx/sites-available/tesla-voice.conf /etc/nginx/sites-enabled/tesla-voice.conf
     rm -f /etc/nginx/sites-enabled/default
@@ -161,7 +161,7 @@ if $WITH_TLS; then
     fi
 
     say "Installing the full nginx config"
-    sed "s/tesla\.vikramprashar\.ca/$DOMAIN/g" "$APP_DIR/nginx/tesla-voice.conf" \
+    sed "s/__DOMAIN__/$DOMAIN/g" "$APP_DIR/nginx/tesla-voice.conf" \
         > /etc/nginx/sites-available/tesla-voice.conf
     nginx -t && systemctl reload nginx
 fi

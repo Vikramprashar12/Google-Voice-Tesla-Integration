@@ -29,7 +29,7 @@ FILES=(
     app.py auth.py config.py registry.py tesla_client.py refresh_token.py
     requirements.txt requirements-dev.txt
     systemd nginx deploy tests
-    README.md SETUP.md
+    README.md
     .well-known
 )
 
@@ -79,4 +79,4 @@ tar czf - \
 
 echo
 echo "Done. Next, on the VM:"
-echo "    cd ~/${REMOTE_DIR} && sudo deploy/bootstrap.sh tesla.vikramprashar.ca you@example.com"
+echo "    cd ~/${REMOTE_DIR} && sudo deploy/bootstrap.sh <your-domain> <your-email>"

@@ -135,8 +135,7 @@ class TokenStore:
                 tokens = json.load(handle)
         except FileNotFoundError as exc:
             raise TokenError(
-                f"{path} not found -- run the initial authorisation first "
-                "(see SETUP.md phase 1)."
+                f"{path} not found -- run the initial OAuth authorisation first."
             ) from exc
         except json.JSONDecodeError as exc:
             raise TokenError(f"{path} is not valid JSON ({exc}).") from exc

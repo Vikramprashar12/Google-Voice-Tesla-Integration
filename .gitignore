@@ -24,11 +24,7 @@ token.json
 # this to `tesla-proxy/config/*.pem` so they aren't silently skipped.
 tesla-proxy/
 
-# Internal design and setup notes. These spell out how the endpoint is
-# protected -- the auth model, the limits, the rejection semantics -- and how
-# the whole Tesla account side was wired up. Useful to keep locally, not
-# something to publish next to a live endpoint. SETUP.md was removed from git
-# history deliberately; this keeps it from coming back.
+# Local-only notes. They stay off a public repo.
 *-design.md
 SETUP.md
 

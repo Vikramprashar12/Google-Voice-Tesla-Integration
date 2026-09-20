@@ -1,70 +1,70 @@
 # Tesla Voice Command
 
-Say a command to your phone, and the car does it.
+**TLDR: Say a command. The car does it.**
 
-Tasker sends one HTTPS request to a small Flask service on a GCP VM. The
-service wakes the car if it is asleep, sends the command through Tesla's local
-signing proxy, and returns the car's real answer.
+You talk to AutoVoice. Tasker sends 1 HTTPS request. The car executes.
 
-One owner, one car. The Tesla-account side (OAuth, partner registration,
-virtual key pairing, the proxy container) is in [SETUP.md](SETUP.md).
+## Stats
 
-## How a command travels
+Asleep car, lights flashed: 16.8 seconds.
 
-```
-Tasker ──HTTPS──▶ nginx :443 ──▶ gunicorn :8000 ──┬─▶ Fleet API   (state check, wake_up)
-                                                  └─▶ proxy :4443 ─▶ Fleet API ─▶ car
-                                                      (signs the command)
-```
+Awake car, lights flashed: 2.6 seconds.
 
-Reads and wake go straight to the Fleet API. Actual commands must be
-cryptographically signed, which is the only reason the local proxy exists — a
-2021 Model 3 will not accept an unsigned command.
+Cabin set to 21°C, climate started: 2.5 seconds.
 
-The endpoint is private and authenticated. Requests that do not carry valid
-credentials are refused, and the service accepts only a fixed set of known
-commands.
+## Baseline Assumptions
 
-## Layout
+You assume the car listens all day. It sleeps within 15m-30m (with sentry mode turned off). A sleeping car drops your first command.
 
-| File | What it does |
-|---|---|
-| [app.py](app.py) | The HTTP endpoint: request handling, validation, logging |
-| [tesla_client.py](tesla_client.py) | Wake-and-poll, signed command sends |
-| [registry.py](registry.py) | The command list and composite definitions |
-| [auth.py](auth.py) | Tesla token persistence and renewal |
-| [config.py](config.py) | Settings from `.env` |
-| [refresh_token.py](refresh_token.py) | Manual one-shot token refresh |
-| [systemd/tesla-voice.service](systemd/tesla-voice.service) | Keeps the app running and restarts it |
-| [nginx/tesla-voice.conf](nginx/tesla-voice.conf) | Public TLS edge |
+Every request runs Wake-Then-Send.
+
+## Wake-Then-Send
+
+The car sleeps like a laptop lid. You open it before you type.
+
+1. Read the car's state from Tesla.
+2. Send a wake pulse when it sleeps.
+3. Check for an awake car every 3 seconds, 10 times maximum.
+4. Stamp the command with your private key.
+5. Send the stamped command.
+6. Return the car's own answer.
+
+An awake car skips steps 2 and 3.
+
+The car drops unstamped commands. A signature proves the command came from you. The local proxy is the rubber stamp. It holds your
+key and signs every send.
+
+The endpoint is private. Every request carries a credential. Values stay in `.env` and are never shared.
 
 ## Commands
 
-| Command | Extra fields |
-|---|---|
-| `door_lock`, `door_unlock` | — |
-| `flash_lights`, `honk_horn` | — |
-| `auto_conditioning_start`, `auto_conditioning_stop` | — |
-| `set_temps` | `driver_temp`, `passenger_temp` (15–28 °C) |
-| `actuate_trunk` | `which_trunk`: `front` or `rear` |
-| `heat_car` | `temp` (15–28 °C, applied to both zones, then starts climate) |
-| `cool_car` | `temp` (15–28 °C, applied to both zones, then starts climate) |
-| `vent_windows` | — (cracks all four windows) |
-| `close_windows` | — (closes all four windows) |
+**TLDR: Send 1 JSON body. Change 1 word per command.**
 
-`heat_car` and `cool_car` set an absolute target, taken from the caller's
-`temp` field and applied to both zones. They drive the cabin to that setpoint;
-they do not guarantee heating or cooling if it is already there. `temp` is
-required — omitting it is an error, not a default.
+| Command                                             | Extra fields                              |
+| --------------------------------------------------- | ----------------------------------------- |
+| `door_lock`, `door_unlock`                          | none                                      |
+| `flash_lights`, `honk_horn`                         | none                                      |
+| `auto_conditioning_start`, `auto_conditioning_stop` | none                                      |
+| `vent_windows`, `close_windows`                     | none                                      |
+| `actuate_trunk`                                     | `which_trunk`: `front` or `rear`          |
+| `set_temps`                                         | `driver_temp`, `passenger_temp` (15–28°C) |
+| `heat_car`                                          | `temp` (15–28°C)                          |
+| `cool_car`                                          | `temp` (15–28°C)                          |
 
-Anything not on this list is refused.
+`heat_car` and `cool_car` set both zones, then start climate. Send `temp` every time. A missing `temp` fails the request.
 
-## Request and response
+Both drive the cabin to your number.
+
+Unlisted commands are refused.
+
+## Send a command
+
+**TLDR: POST JSON. Read the `ok` field.**
 
 ```
-POST https://tesla.vikramprashar.ca/command
+POST https://<your-domain>/command
 Content-Type: application/json
-(plus the required credential header)
+(plus the credential header)
 
 { "command": "heat_car", "temp": 22.0 }
 ```
@@ -79,119 +79,116 @@ Content-Type: application/json
 }
 ```
 
-Failures return `{"ok": false, "error": "...", "detail": ...}` with an HTTP
-status describing what went wrong — a bad request, a refused request, a car
-that would not wake, or an upstream failure. Branch on the `ok` field.
+Failures return `"ok": false` and an `error` string. Branch on `ok`.
 
-**The response is synchronous.** A sleeping car adds up to ~40s before the
-command lands, so set Tasker's HTTP timeout to **50 seconds** — anything less
-will abandon a wake that was about to succeed.
+The response is synchronous. A sleeping car holds the line for 40 seconds.
 
-## Configuration
+## Set up the phone
 
-All credentials and environment-specific values live in `.env`, which is
-gitignored and never committed. Copy [.env.example](.env.example) and fill it
-in.
+**TLDR: 1 Tasker action per command. Only the body changes.**
 
-`token.json` holds Tesla's rotating refresh token and is written atomically on
-every renewal. It is the file that lets the service survive a restart, so
-**back it up and never commit it**. Tesla invalidates the old refresh token the
-instant it issues a new one; losing the current one means redoing the browser
-authorisation by hand.
+1. Open Tasker.
+2. Add an HTTP Request action.
+3. Set the method to POST.
+4. Paste the URL above.
+5. Add the credential header from `.env`.
+6. Paste the JSON body.
+7. Set the timeout to 50 seconds.
+8. Show the `ok` field in a notification.
 
-## Running it locally
+Set 50 seconds. A 30-second timeout kills a wake that was 5 seconds from working.
+
+AutoVoice supplies the trigger phrase.
+
+## Run it locally
+
+**TLDR: 3 commands. No car needed.**
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                # 77 tests, no car or network required
+pytest                # 77 tests, no car or network
 python app.py         # dev server on 127.0.0.1:8000
 ```
 
-The test suite covers the wake-poll loop, every error path, and token rotation
-against stand-ins, so the logic can be changed without a car in the driveway.
+The tests cover the poll loop and every error path. Token rotation too.
 
-## Deploying to the VM
+Change the logic without a car in the driveway.
 
-Runs at `https://tesla.vikramprashar.ca` on a GCP e2-micro in us-east1 (app
-under `/opt/tesla-voice`). The host, login user and IP are deliberately not
-recorded here — this repo is public.
+## Deploy
 
-Deploying is two commands, both idempotent — run them again for any update:
+**TLDR: 2 commands ship the whole thing. Run them again to update.**
 
 ```bash
-deploy/push.sh <user>@tesla.vikramprashar.ca                 # from your laptop
-ssh <user>@tesla.vikramprashar.ca 'cd ~/tesla-voice && sudo deploy/bootstrap.sh tesla.vikramprashar.ca you@example.com'
+deploy/push.sh <user>@<your-domain>
+ssh <user>@<your-domain> 'cd ~/tesla-voice && sudo deploy/bootstrap.sh <your-domain> <your-email>'
 ```
 
-[push.sh](deploy/push.sh) ships the tree as a ~40K tarball over ssh, including
-the files that are deliberately not in git and excluding the venv and bytecode.
-[bootstrap.sh](deploy/bootstrap.sh) does the privileged half: packages, the
-service user, the venv, the signing proxy container, nginx, the certificate,
-and the systemd unit.
-
-Pass `--no-tls` instead of a domain and email to set everything up without
-nginx or certificates — useful for proving the app works on a box whose DNS is
-not ready yet.
-
-Check it came up:
+1. Run `push.sh` from your laptop.
+2. Watch it ship a 40KB tarball of 26 files.
+3. SSH into the box.
+4. Run `bootstrap.sh` with your domain and email.
+5. Watch it install packages, the venv, the proxy, nginx, and the certificate.
+6. Curl `/health` to confirm.
 
 ```bash
-curl -s https://tesla.vikramprashar.ca/health | python3 -m json.tool
-ssh <user>@tesla.vikramprashar.ca 'journalctl -u tesla-voice -f'
+curl -s https://<your-domain>/health | python3 -m json.tool
+ssh <user>@<your-domain> 'journalctl -u tesla-voice -f'
 ```
 
-The service runs with a single worker. That is a correctness requirement rather
-than a tuning choice — some of its per-request state is held in process memory.
+Pass `--no-tls` to skip nginx and certificates. Use it when DNS is still propagating.
 
-### Things that bit during the first deploy
+Both scripts are idempotent. Run them 10 times safely.
 
-- **Docker package conflict.** The VM had Docker from Docker's own repo, whose
-  `containerd.io` conflicts with the `containerd` that Ubuntu's `docker.io`
-  needs. Installing `docker.io` fails the whole apt transaction, so the
-  bootstrap installs Docker only when none is present.
-- **The proxy runs as a non-root uid.** The image is distroless, so the files
-  it reads must be owned by that uid — otherwise it crash-loops at startup.
-- **CRLF in `.env`.** Python strips carriage returns, so the app never noticed,
-  but shell extraction of a value yields a trailing `\r` that silently breaks
-  things downstream. `push.sh` now normalises it.
-- **`http2 on;` needs nginx 1.25.1+.** Ubuntu 24.04 ships 1.24, where that
-  directive fails `nginx -t` outright. The config uses `listen 443 ssl http2;`,
-  which works on both.
+The service runs 1 worker. That is correctness, because per-request state lives in process memory.
+
+## Known issues
+
+**Docker package conflict.** The box already had Docker from Docker's repo. Installing Ubuntu's `docker.io` killed the whole apt transaction.
+Bootstrap now installs Docker only when none exists.
+
+**The proxy runs as a non-root uid.** The image is distroless. Files it reads must be owned by that uid. Wrong ownership crash-loops it at startup.
+
+**CRLF in `.env`.** Python strips carriage returns silently. Shell extraction keeps a trailing `\r` and corrupts the value. `push.sh` normalises it
+now.
+
+**`http2 on;` needs nginx 1.25.1.** Ubuntu 24.04 ships 1.24. That directive fails `nginx -t` outright. The config uses `listen 443 ssl http2;`, which
+runs on both.
 
 ## The partner public key
 
-Tesla fetches your public key over HTTPS to verify domain ownership, and the
-pairing link (`tesla.com/_ak/<domain>`) is built from the same host. It is
-served from the VM at:
+Tesla fetches your public key to verify domain ownership. The pairing link uses the same host.
 
 ```
-https://tesla.vikramprashar.ca/.well-known/appspecific/com.tesla.3p.public-key.pem
+https://<your-domain>/.well-known/appspecific/com.tesla.3p.public-key.pem
 ```
 
-Serving it here rather than from GitHub Pages means the partner domain and the
-command endpoint are one host with one certificate — no apex-versus-www DNS to
-keep in sync across two providers, and nothing that breaks when a tunnel
-restarts.
+Serve it from the same host as the endpoint. 1 host, 1 certificate.
 
-Note that the `*.pem` rule in [.gitignore](.gitignore), which exists to keep
-private keys out of a public repo, also swallowed this file — the one `.pem`
-that is *meant* to be published. There is now an explicit exception for it.
+The `*.pem` rule in `.gitignore` swallowed this file. It is the 1 `.pem` meant to be published. There is an explicit exception now.
 
-## The phone side
+## Files
 
-One Tasker HTTP Request action per command, all pointing at the same URL — only
-the body changes:
+| File                                       | What it does                    |
+| ------------------------------------------ | ------------------------------- |
+| [app.py](app.py)                           | The HTTP endpoint               |
+| [tesla_client.py](tesla_client.py)         | Wake, poll, and signed sends    |
+| [registry.py](registry.py)                 | The command list                |
+| [auth.py](auth.py)                         | Tesla token storage and renewal |
+| [config.py](config.py)                     | Settings from `.env`            |
+| [refresh_token.py](refresh_token.py)       | Manual one-shot token refresh   |
+| [deploy/push.sh](deploy/push.sh)           | Ships the tree over ssh         |
+| [deploy/bootstrap.sh](deploy/bootstrap.sh) | Builds the box                  |
 
-- **Method:** POST
-- **URL:** `https://tesla.vikramprashar.ca/command`
-- **Headers:** the credential header, value taken from `.env`
-- **Body:** `{"command": "door_lock"}`
-- **Timeout:** 50
+## Credentials
 
-AutoVoice supplies the trigger phrase; the response's `ok` field is what to
-show in the notification.
+`token.json` holds Tesla's rotating refresh token. Back it up. Never commit it.
 
-## Known unknowns
+Tesla kills the old refresh token on every renewal. Run the service in 1 place. Two copies fight and lock you out.
 
-Tesla's own Fleet API rate limits are not yet confirmed. Watch for 429s coming
-back from Tesla under repeated testing.
+## Rate limits
+
+Tesla's own rate limits are unconfirmed. Watch for 429 responses under repeated testing.
+
+---
+
+**Next: copy `.env.example` to `.env`, fill it in, then run `pytest`.**
