@@ -4,15 +4,55 @@
 token.json
 .tesla_tokens.json
 
-# Private and public keys 
+# Scratch files from auth.py's atomic token rotation. mkstemp writes these
+# alongside token.json with the LIVE refresh token inside, and only the final
+# os.replace clears them -- a crash mid-write leaves one sitting in the repo.
+# Without this rule that leftover is a fully committable credential.
+.token-*.tmp
+
+# Private and public keys
 *.pem
+
+# ...except the partner public key. This one is meant to be world-readable:
+# Tesla fetches it over HTTPS to verify domain ownership, so if it is not
+# committed it never reaches the host serving .well-known and verification
+# 404s. The blanket *.pem rule above was silently swallowing it.
+!.well-known/appspecific/com.tesla.3p.public-key.pem
 
 # Local command-signing proxy: holds fleet-key.pem, tls-key.pem, tls-cert.pem.
 # If non-secret files (Dockerfile, compose.yml) are added here later, narrow
 # this to `tesla-proxy/config/*.pem` so they aren't silently skipped.
 tesla-proxy/
 
+# Internal design and setup notes. These spell out how the endpoint is
+# protected -- the auth model, the limits, the rejection semantics -- and how
+# the whole Tesla account side was wired up. Useful to keep locally, not
+# something to publish next to a live endpoint. SETUP.md was removed from git
+# history deliberately; this keeps it from coming back.
+*-design.md
+SETUP.md
+
+# Runtime logs: one line per command, so this is a record of car activity --
+# when it was unlocked, when it was woken, and from where.
+logs/
+*.log
+
+# gunicorn's control socket directory. The systemd unit points HOME at the app
+# directory, so this appears there rather than in a real home.
+.gunicorn/
+
+# Backups. .env.bak is already caught by .env*, but nothing else would be, and
+# a stray copy of a secret file is exactly as dangerous as the original.
+*.bak
+
 # Python
 __pycache__/
 *.pyc
 .venv/
+.pytest_cache/
+
+# Editor and OS clutter
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

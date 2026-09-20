@@ -1,3 +1,7 @@
 requests>=2.31.0
 python-dotenv>=1.0.0
-cryptography>=42.0.0
+Flask>=3.0.0
+APScheduler>=3.10.0
+# gunicorn needs fcntl, so it installs but cannot run on Windows. The dev box
+# uses `python app.py`; the VM is Linux and uses the systemd unit.
+gunicorn>=21.2.0; sys_platform != "win32"

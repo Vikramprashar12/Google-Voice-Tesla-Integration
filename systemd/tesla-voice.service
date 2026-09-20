@@ -1,0 +1,51 @@
+[Unit]
+Description=Tesla voice command endpoint
+# The signing proxy is a Docker container, so Docker has to be up first.
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=tesla
+Group=tesla
+WorkingDirectory=/opt/tesla-voice
+
+# ProtectHome=true below makes /home unreadable, but gunicorn's control server
+# wants a writable HOME and logs an error on every start without one. Point it
+# at the app directory, which ReadWritePaths already allows.
+Environment=HOME=/opt/tesla-voice
+
+# --workers 1 is a correctness requirement, not tuning. The busy guard and the
+#   rate limiter are per-process; a second worker would get its own copy of
+#   both, so two simultaneous commands could each think they were alone.
+# --threads 4 is what makes the busy guard visible: with a single sync worker a
+#   second request would sit in the socket backlog until the first finished
+#   instead of coming straight back as a 409.
+# --timeout 90 has to clear the ~45s a cold car can take, plus headroom. The
+#   phone's own HTTP timeout should be ~50s.
+ExecStart=/opt/tesla-voice/.venv/bin/gunicorn \
+    --workers 1 \
+    --threads 4 \
+    --timeout 90 \
+    --graceful-timeout 95 \
+    --bind 127.0.0.1:8000 \
+    --access-logfile - \
+    --error-logfile - \
+    "app:create_app()"
+
+Restart=always
+RestartSec=5
+
+# token.json and logs/ live under WorkingDirectory, so that path must stay
+# writable while the rest of the filesystem does not.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/opt/tesla-voice
+
+[Install]
+WantedBy=multi-user.target
