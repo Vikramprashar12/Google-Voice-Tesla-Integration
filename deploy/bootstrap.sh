@@ -87,7 +87,17 @@ usermod -aG docker "$APP_USER" || true
 
 mkdir -p "$APP_DIR"
 # Copy rather than move: the pushed tree stays put so a re-push is cheap.
-cp -r "$SRC_DIR"/. "$APP_DIR"/
+#
+# Everything except token.json. The service rotates that file on every token
+# refresh, and Tesla revokes the old refresh token as it does, so after the
+# first install the pushed copy is dead. Copying it over the live one would
+# force a browser re-authorisation. Seed it on first install, never overwrite.
+tar -C "$SRC_DIR" --exclude=./token.json -cf - . | tar -C "$APP_DIR" -xf -
+if [[ -e "$APP_DIR/token.json" ]]; then
+    echo "    keeping the live token.json; the pushed copy is not used"
+else
+    cp "$SRC_DIR/token.json" "$APP_DIR/token.json"
+fi
 rm -rf "$APP_DIR/.git" "$APP_DIR/.venv"
 
 chown -R "$APP_USER:$APP_USER" "$APP_DIR"
@@ -160,6 +170,20 @@ if $WITH_TLS; then
         echo "    certificate already present, leaving it alone"
     fi
 
+    # certbot's timer renews the certificate on disk, but nginx keeps serving
+    # the copy it loaded until it is told to reload -- so without this hook a
+    # renewed certificate sits unused while the old one expires in public. A
+    # global deploy hook also covers certificates issued before this existed.
+    say "Installing the certbot hook that reloads nginx after renewal"
+    install -d /etc/letsencrypt/renewal-hooks/deploy
+    cat > /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh <<'HOOK'
+#!/bin/sh
+# Installed by tesla-voice deploy/bootstrap.sh. certbot runs this after each
+# successful renewal so nginx picks up the new certificate.
+nginx -t && systemctl reload nginx
+HOOK
+    chmod 755 /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+
     say "Installing the full nginx config"
     sed "s/__DOMAIN__/$DOMAIN/g" "$APP_DIR/nginx/tesla-voice.conf" \
         > /etc/nginx/sites-available/tesla-voice.conf
@@ -218,5 +242,6 @@ cat <<EOF
     on startup. Tesla invalidates the old refresh token the instant it issues a
     new one, so the copy on your laptop is now DEAD. Do not run the app or
     refresh_token.py locally again, or the two will keep killing each other and
-    you will be back to a browser re-authorisation.
+    you will be back to a browser re-authorisation. Re-running this script keeps
+    the VM's token.json; the pushed copy only seeds the first install.
 EOF
